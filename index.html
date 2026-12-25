@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vision Board</title>
+<meta name="claude:search" content="A guided vision board maker. Type your goals, add your own photos, and get a torn-paper magazine collage you can regenerate, save as an image and revisit in your history.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f3ede2;--card:#fffdf8;--ink:#27231e;--acc:#b4432f;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1a17;--card:#2a2621;--ink:#f1ebe0;--acc:#e0765f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1d1a17;--card:#2a2621;--ink:#f1ebe0;--acc:#e0765f;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:20px}h1,h2{font-family:Georgia,serif;margin:.3em 0}
+section{background:var(--card);border-radius:14px;padding:18px;margin:12px 0}
+input,textarea{width:100%;font:inherit;padding:10px;margin:8px 0;border:1px solid #8886;border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:inherit;padding:10px 16px;margin:4px 4px 4px 0;border:0;border-radius:999px;background:var(--acc);color:var(--card);cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid #8888}
+img{max-width:100%;border-radius:8px;display:block;margin:8px 0}[hidden]{display:none}
+</style><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+</head><body><main><h1>Vision Board</h1>
+<section id="out"><h2>Log in</h2>
+<div id="g" hidden><button id="google">Sign in with Google</button></div>
+<div id="local"><input id="name" placeholder="Username" autocomplete="username"><input id="pin" type="password" placeholder="PIN (4+ digits)" inputmode="numeric"><button id="enter">Log in / Sign up</button></div><p id="err"></p></section>
+<input id="title" type="hidden"><div id="in" hidden><nav><button class="alt" id="navNew">New board</button><button class="alt" id="navHist">History</button><button class="alt" id="logout">Log out</button></nav>
+<section id="s1"><p id="step"></p><h2 id="q"></h2><input id="a" maxlength="40"><button class="alt" id="back">Back</button><button id="next">Next</button></section>
+<section id="res" hidden><img id="board" alt="Your vision board"><button id="regen">Regenerate</button><button id="save">Save to Photos</button><p id="cred" style="font-size:12px"></p></section>
+<section id="hist" hidden><h2>History</h2><div id="list"></div></section><p id="msg" role="status"></p></div></main>
+<script>
+// Paste your Firebase web config here to turn on Google sign-in
+const firebaseConfig=null;
+const $=id=>document.getElementById(id),say=t=>$('msg').textContent=t;
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+let user=null,imgs=[],answers=[],labels=[],credits=[],qi=0,busy=false;const cache={};
+function auth(u){user=u;$('out').hidden=!!u;$('in').hidden=!u;if(u){restart()}else{$('board').removeAttribute('src');$('list').textContent=''}}
+if(firebaseConfig){firebase.initializeApp(firebaseConfig);$('g').hidden=false;$('local').hidden=true;
+firebase.auth().onAuthStateChanged(u=>auth(u&&u.uid));
+$('google').onclick=()=>firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e=>$('err').textContent=e.message)}
+$('enter').onclick=async()=>{const n=$('name').value.trim().toLowerCase(),p=$('pin').value;if(!n||p.length<4){$('err').textContent='Enter a username and a PIN of 4+ digits.';return}
+const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(n+':'+p)))).join('.');
+const all=load('vbUsers',{});if(all[n]&&all[n]!==h){$('err').textContent='Wrong PIN.';return}all[n]=h;put('vbUsers',all);$('pin').value='';$('err').textContent='';auth('local-'+n)};
+$('logout').onclick=()=>firebaseConfig?firebase.auth().signOut():auth(null);
+const Q=[['What should your board be called?','My 2027 Vision'],['A health or fitness goal?','running marathon'],['A career goal?','office promotion'],['A money goal?','savings'],['A place you want to visit?','Japan'],['Your dream home or car?','modern house'],['A family or relationship goal?','happy family'],['Something you want to learn?','playing guitar']];
+function show(id){['s1','res','hist'].forEach(x=>$(x).hidden=x!==id);say('')}
+function ask(){show('s1');$('step').textContent='Question '+(qi+1)+' of '+Q.length+(qi?' · leave blank to skip':'');$('q').textContent=Q[qi][0];$('a').placeholder='e.g. '+Q[qi][1];$('a').value=answers[qi]||'';$('next').textContent=qi===Q.length-1?'Generate':'Next'}
+function restart(){qi=0;answers=[];ask()}
+$('navNew').onclick=restart;$('back').onclick=()=>{if(qi){answers[qi]=$('a').value;qi--;ask()}};
+$('next').onclick=()=>{answers[qi]=$('a').value.trim();if(qi<Q.length-1){qi++;ask()}else generate()};
+$('a').onkeydown=e=>{if(e.key==='Enter')$('next').click()};
+const goals=()=>labels;
+async function photo(q){try{if(!cache[q]){const r=await fetch('https://api.openverse.org/v1/images/?page_size=15&category=photograph&q='+encodeURIComponent(q));if(!r.ok)return null;cache[q]=(await r.json()).results}
+for(const x of [...cache[q]].sort(()=>Math.random()-.5).slice(0,4)){const i=new Image();i.crossOrigin='anonymous';i.src=x.thumbnail;try{await i.decode();credits.push(q+': '+(x.creator||'unknown')+' ('+x.license+')');return i}catch(e){}}}catch(e){}return null}
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function torn(c,w,h){c.beginPath();const pts=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]];pts.forEach((p,i)=>{const q=pts[(i+1)%4];for(let k=0;k<18;k++){const t=k/18;c.lineTo(p[0]+(q[0]-p[0])*t+rnd(-5,5),p[1]+(q[1]-p[1])*t+rnd(-5,5))}});c.closePath()}
+function paper(c,w,h,fill){c.shadowColor='#0005';c.shadowBlur=14;c.shadowOffsetY=6;c.fillStyle=fill;torn(c,w,h);c.fill();c.shadowColor='transparent'}
+function fit(c,text,max,size){do{c.font='bold '+size+'px Georgia,serif';size-=2}while(c.measureText(text).width>max&&size>14)}
+function draw(){
+const list=goals(),cv=document.createElement('canvas');cv.width=900;cv.height=1200;const c=cv.getContext('2d');
+c.fillStyle=['#d9c7a7','#c9d3c4','#e3c3b5','#bfcad8'][Math.floor(rnd(0,4))];c.fillRect(0,0,900,1200);
+const order=list.map((g,i)=>({g,img:imgs[i]})).sort(()=>Math.random()-.5),rows=Math.ceil(order.length/2),h=1010/rows;
+order.forEach((o,i)=>{const wide=i===order.length-1&&order.length%2,w=wide?840:420;
+c.save();c.translate(wide?450:(i%2?675:225),170+h*Math.floor(i/2)+h/2);c.rotate(rnd(-.05,.05));
+const W=w-20,H=h-14;paper(c,W,H,'#fffdf6');c.save();torn(c,W-26,H-26);c.clip();
+if(o.img){const s=Math.max(W/o.img.width,H/o.img.height);c.drawImage(o.img,-o.img.width*s/2,-o.img.height*s/2,o.img.width*s,o.img.height*s)}
+else{c.fillStyle=['#f2b880','#9fc2b2','#e8d174','#d99a9a','#a9b7dd'][Math.floor(rnd(0,5))];c.fillRect(-W/2,-H/2,W,H);c.font=Math.min(120,H*.45)+'px serif';c.textAlign='center';c.textBaseline='middle';c.fillText((icons.find(x=>x[0].test(o.g))||[0,'✨'])[1],0,-15)}
+c.restore();fit(c,o.g,W-60,34);c.translate(rnd(-12,12),H/2-36);c.rotate(rnd(-.05,.05));paper(c,Math.min(W-20,c.measureText(o.g).width+44),54,'#fff6c9');c.fillStyle='#27231e';c.textAlign='center';c.textBaseline='middle';c.fillText(o.g,0,2);c.restore();
+c.save();c.translate((wide?450:(i%2?675:225))+rnd(-60,60),170+h*Math.floor(i/2)+12);c.rotate(rnd(-.3,.3));c.fillStyle='#f5e6a899';c.fillRect(-55,-16,110,32);c.restore()});
+const t=$('title').value.trim()||'My Vision';c.save();c.translate(450,85);c.rotate(rnd(-.02,.02));fit(c,t,760,64);paper(c,Math.min(840,c.measureText(t).width+80),110,'#fffdf6');c.fillStyle='#b4432f';c.textAlign='center';c.textBaseline='middle';c.fillText(t,0,4);c.restore();
+return cv}
+async function generate(){if(busy)return;const list=answers.slice(1).filter(Boolean);if(!list.length){say('Answer at least one goal question.');return}
+busy=true;say('Finding images…');const me=user;credits=[];const found=await Promise.all(list.map(photo));busy=false;if(user!==me||!me)return;
+labels=list;imgs=found;const t=answers[0]||'My Vision';$('title').value=t;const url=draw().toDataURL('image/jpeg',.85);$('board').src=url;show('res');
+$('cred').textContent='Image credits: '+(credits.join('; ')||'none');
+const missed=found.filter(x=>!x).length;const h=load('vb_'+user,[]);h.unshift({t:Date.now(),title:t,img:url,cred:$('cred').textContent});
+while(h.length&&!put('vb_'+user,h.slice(0,8)))h.pop();say(missed?missed+' goal(s) got an icon because no image loaded. Try Regenerate.':'')}
+$('regen').onclick=generate;
+async function save(url){const b=await(await fetch(url)).blob(),f=new File([b],'vision-board.jpg',{type:'image/jpeg'});
+if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}return}
+const a=document.createElement('a');a.href=url;a.download=f.name;a.click()}
+$('save').onclick=()=>save($('board').src);
+$('navHist').onclick=()=>{show('hist');const L=$('list'),h=load('vb_'+user,[]);L.textContent=h.length?'':'No boards yet.';
+h.forEach(v=>{const p=document.createElement('p'),i=new Image(),b=document.createElement('button'),c=document.createElement('small');p.textContent=v.title+' · '+new Date(v.t).toLocaleDateString();i.src=v.img;i.alt=v.title;b.textContent='Save to Photos';b.onclick=()=>save(v.img);c.textContent=v.cred;L.append(p,i,c,b)})};
+</script></body></html>
