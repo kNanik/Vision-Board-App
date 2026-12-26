@@ -47,8 +47,13 @@ $('navNew').onclick=restart;$('back').onclick=()=>{if(qi){answers[qi]=$('a').val
 $('next').onclick=()=>{answers[qi]=$('a').value.trim();if(qi<Q.length-1){qi++;ask()}else generate()};
 $('a').onkeydown=e=>{if(e.key==='Enter')$('next').click()};
 const goals=()=>labels;
-async function photo(q){try{if(!cache[q]){const r=await fetch('https://api.openverse.org/v1/images/?page_size=15&category=photograph&q='+encodeURIComponent(q));if(!r.ok)return null;cache[q]=(await r.json()).results}
-for(const x of [...cache[q]].sort(()=>Math.random()-.5).slice(0,4)){const i=new Image();i.crossOrigin='anonymous';i.src=x.thumbnail;try{await i.decode();credits.push(q+': '+(x.creator||'unknown')+' ('+x.license+')');return i}catch(e){}}}catch(e){}return null}
+const json=async u=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),7000);try{const r=await fetch(u,{signal:c.signal});return r.ok?await r.json():null}catch(e){return null}finally{clearTimeout(t)}};
+const image=x=>new Promise((ok,no)=>{const i=new Image(),t=setTimeout(no,6000);i.crossOrigin='anonymous';i.onload=()=>{clearTimeout(t);ok([i,x])};i.onerror=()=>{clearTimeout(t);no()};i.src=x.src});
+const sources=[async q=>((await json('https://api.openverse.org/v1/images/?page_size=15&q='+encodeURIComponent(q)))?.results||[]).map(x=>({src:x.thumbnail,by:(x.creator||'unknown')+' ('+x.license+', Openverse)'})),
+async q=>Object.values((await json('https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=15&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=500&gsrsearch='+encodeURIComponent('filetype:bitmap '+q)))?.query?.pages||{}).map(p=>{const i=p.imageinfo?.[0],m=i?.extmetadata||{};return{src:i?.thumburl,by:(m.Artist?.value||'unknown').replace(/<[^>]*>/g,'').trim()+' ('+(m.LicenseShortName?.value||'see source')+', Wikimedia Commons)'}}).filter(x=>x.src)];
+async function photo(q){for(let n=0;n<sources.length;n++){const k=n+q;if(!cache[k]?.length)cache[k]=await sources[n](q);
+const pick=[...cache[k]].sort(()=>Math.random()-.5).slice(0,4);if(!pick.length)continue;
+try{const[i,x]=await Promise.any(pick.map(image));credits.push(q+': '+x.by);return i}catch(e){}}return null}
 const rnd=(a,b)=>a+Math.random()*(b-a);
 function torn(c,w,h){c.beginPath();const pts=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]];pts.forEach((p,i)=>{const q=pts[(i+1)%4];for(let k=0;k<18;k++){const t=k/18;c.lineTo(p[0]+(q[0]-p[0])*t+rnd(-5,5),p[1]+(q[1]-p[1])*t+rnd(-5,5))}});c.closePath()}
 function paper(c,w,h,fill){c.shadowColor='#0005';c.shadowBlur=14;c.shadowOffsetY=6;c.fillStyle=fill;torn(c,w,h);c.fill();c.shadowColor='transparent'}
@@ -67,7 +72,7 @@ c.save();c.translate((wide?450:(i%2?675:225))+rnd(-60,60),170+h*Math.floor(i/2)+
 const t=$('title').value.trim()||'My Vision';c.save();c.translate(450,85);c.rotate(rnd(-.02,.02));fit(c,t,760,64);paper(c,Math.min(840,c.measureText(t).width+80),110,'#fffdf6');c.fillStyle='#b4432f';c.textAlign='center';c.textBaseline='middle';c.fillText(t,0,4);c.restore();
 return cv}
 async function generate(){if(busy)return;const list=answers.slice(1).filter(Boolean);if(!list.length){say('Answer at least one goal question.');return}
-busy=true;say('Finding images…');const me=user;credits=[];const found=await Promise.all(list.map(photo));busy=false;if(user!==me||!me)return;
+busy=true;say('Finding images…');const me=user;credits=[];let done=0;const found=await Promise.all(list.map(async q=>{const i=await photo(q);say('Finding images… '+(++done)+' of '+list.length);return i}));busy=false;if(user!==me||!me)return;
 labels=list;imgs=found;const t=answers[0]||'My Vision';$('title').value=t;const url=draw().toDataURL('image/jpeg',.85);$('board').src=url;show('res');
 $('cred').textContent='Image credits: '+(credits.join('; ')||'none');
 const missed=found.filter(x=>!x).length;const h=load('vb_'+user,[]);h.unshift({t:Date.now(),title:t,img:url,cred:$('cred').textContent});
